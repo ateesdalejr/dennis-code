@@ -8,6 +8,9 @@
 #include <curl/curl.h>
 #include "cJSON/cJSON.h"
 
+#define LLM_API_URL "http://localhost:11434/api/generate"
+#define LLM_MODEL "lfm3:latest"
+#define LLM_SYSTEM_PROMPT "You are Dennis, a helpful AI assistant who is nammed after Dennis Ritchie the creator of C."
 #define MAX_RESPONSE_SIZE 1024*100
 
 struct MemoryStruct
@@ -34,21 +37,8 @@ int llm_cleanup(struct llm *p_llm);
 
 int main(int argc, char *argv[])
 {
-
-	if (argc < 2)
-	{
-		fprintf(stderr, "dennis requires at minimum 1 arg. ex. dennis [stringy boi]\n");
-		return 1;
-	}
-
-	/*
-	printf("\nHello World from Dennis!");
-	for (; argc > 0; argc--)
-	{
-		printf("\n%s", argv[argc-1]);
-	}*/
-
-
+	/* Initialize the LLM data structs */
+	struct llm *llm = llm_init();
 /* Basically.
  * 	char *completion = malloc(MAX_COMPLETION_SIZE);
  * 	if (!call_llm(systemprompt + userprompt, &completion))
@@ -68,16 +58,23 @@ int main(int argc, char *argv[])
  * 	}
  *
  * */
-	struct llm *llm = llm_init();
 
 	char prompt[256];
-
 	
+	char cwd[PATH_MAX];
+
+	if (getcwd(cwd, sizeof(cwd)) != NULL) {
+		printf("Current working directory: %s\n", cwd);
+	} else {
+		perror("getcwd() error");
+		return 1;
+	}
+
 	while (1)
 	{
 		prompt[0] = '\0';
 		printf("\n> ");
-		gets(&prompt);
+		fgets(prompt, sizeof(prompt)-1, stdin);
 		if (!strcmp(prompt, "/exit")) break;
 		
 		llm_get_completion(llm, prompt);
@@ -88,6 +85,7 @@ int main(int argc, char *argv[])
 	llm_cleanup(llm);
 }
 
+/* Gets a completion for the given prompt. */
 int llm_get_completion(struct llm *llm, char *prompt)
 {
 	if (!(llm->mem.memory = (char *)malloc(1)))
@@ -99,14 +97,14 @@ int llm_get_completion(struct llm *llm, char *prompt)
 	llm->mem.size = 0;
 
 
-	printf("We're in get_completion now\n");
+	/*printf("We're in get_completion now\n");*/
 	/* We assume curl didn't do something silly at this point and exists */
 	CURLcode result;
 	struct curl_slist *header_list = NULL;
 	header_list = curl_slist_append(header_list, "Content-Type: application/json");
 	header_list = curl_slist_append(header_list, "Accept: application/json");
 
-	curl_easy_setopt(llm->curl, CURLOPT_URL, "https://mlvoca.com/api/generate");
+	curl_easy_setopt(llm->curl, CURLOPT_URL, LLM_API_URL);
 
 
 	/* send all data to this function */
@@ -121,12 +119,13 @@ int llm_get_completion(struct llm *llm, char *prompt)
 	/* This is going to be a POST */
 	curl_easy_setopt(llm->curl, CURLOPT_POST, 1L);
 
-	cJSON *req = cJSON_Parse("{\"model\": \"tinyllama\",\"prompt\": \"Is your name dennis?\",\"stream\": false}");
+	cJSON *req = cJSON_Parse("{\"model\": \"" LLM_MODEL "\", \"think\":\"high\",\"system\": \"" LLM_SYSTEM_PROMPT "\",\"prompt\": \"Is your name dennis?\",\"stream\": false}");
 	cJSON *req_prompt = cJSON_GetObjectItemCaseSensitive(req, "prompt");
 	cJSON_SetValuestring(req_prompt, prompt);
 
 	/* give 'em the payload */
-	printf("\n%s\n", cJSON_Print(req));
+	/*printf("\n%s\n", cJSON_Print(req));*/
+
 	curl_easy_setopt(llm->curl, CURLOPT_POSTFIELDS, cJSON_Print(req));
 	result = curl_easy_perform(llm->curl);
 
@@ -151,6 +150,7 @@ int llm_get_completion(struct llm *llm, char *prompt)
 	free(llm->mem.memory);
 	return 0;
 }
+
 struct llm *llm_init()
 {
 	struct llm *p_temp_llm;
@@ -169,12 +169,12 @@ struct llm *llm_init()
 
 	return p_temp_llm;
 }
+
 int llm_cleanup(struct llm *p_llm)
 {
 	curl_easy_cleanup(p_llm->curl);
 	return 0;
 }
-
 
 /* Write callback function, technically stolen from libcurl, but is a bit safer. 
  * Copies contents into user provided memory object, reallocs, fails if exceeds
